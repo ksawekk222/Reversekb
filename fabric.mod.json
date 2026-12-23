@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "reversekb",
+  "version": "1.0",
+  "name": "Reverse KB",
+  "environment": "client",
+  "entrypoints": { "client": ["pl.rkb.ReverseKb"] },
+  "mixins": ["reversekb.mixins.json"],
+  "depends": { "minecraft": "1.21.4", "fabricloader": ">=0.16.0", "fabric-api": "*" }
+}
