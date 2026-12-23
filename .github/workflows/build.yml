@@ -1,0 +1,131 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: create sources
+        run: |
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  gradlePluginPortal()
+              }
+          }
+          rootProject.name = 'reversekb'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'fabric-loom' version '1.9-SNAPSHOT' }
+          version = '1.0'
+          group = 'pl.rkb'
+          dependencies {
+              minecraft 'com.mojang:minecraft:1.21.4'
+              mappings loom.officialMojangMappings()
+              modImplementation 'net.fabricmc:fabric-loader:0.16.10'
+              modImplementation 'net.fabricmc.fabric-api:fabric-api:0.119.2+1.21.4'
+          }
+          tasks.withType(JavaCompile).configureEach { options.release = 21 }
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2G
+          EOF
+          mkdir -p src/main/java/pl/rkb
+          cat > src/main/java/pl/rkb/ReverseKb.java <<'EOF'
+          package pl.rkb;
+
+          import com.mojang.blaze3d.platform.InputConstants;
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.minecraft.client.KeyMapping;
+          import net.minecraft.network.chat.Component;
+          import org.lwjgl.glfw.GLFW;
+
+          public class ReverseKb implements ClientModInitializer {
+              public static boolean enabled = true;
+
+              @Override
+              public void onInitializeClient() {
+                  KeyMapping key = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                          "Reverse KB", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, "Reverse KB"));
+                  ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+                      while (key.consumeClick()) {
+                          enabled = !enabled;
+                          if (mc.player != null)
+                              mc.player.displayClientMessage(Component.literal("Reverse KB: " + (enabled ? "ON" : "OFF")), true);
+                      }
+                  });
+              }
+          }
+          EOF
+          mkdir -p src/main/java/pl/rkb/mixin
+          cat > src/main/java/pl/rkb/mixin/AttackMixin.java <<'EOF'
+          package pl.rkb.mixin;
+
+          import net.minecraft.client.multiplayer.MultiPlayerGameMode;
+          import net.minecraft.client.player.LocalPlayer;
+          import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+          import net.minecraft.world.entity.Entity;
+          import net.minecraft.world.entity.player.Player;
+          import org.spongepowered.asm.mixin.Mixin;
+          import org.spongepowered.asm.mixin.injection.At;
+          import org.spongepowered.asm.mixin.injection.Inject;
+          import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+          import pl.rkb.ReverseKb;
+
+          @Mixin(MultiPlayerGameMode.class)
+          public class AttackMixin {
+              @Inject(method = "attack", at = @At("HEAD"))
+              private void before(Player player, Entity target, CallbackInfo ci) {
+                  rotate(player, 180f);
+              }
+
+              @Inject(method = "attack", at = @At("RETURN"))
+              private void after(Player player, Entity target, CallbackInfo ci) {
+                  rotate(player, 0f);
+              }
+
+              private void rotate(Player player, float offset) {
+                  if (ReverseKb.enabled && player instanceof LocalPlayer p) {
+                      p.connection.send(new ServerboundMovePlayerPacket.Rot(
+                              p.getYRot() + offset, p.getXRot(), p.onGround(), p.horizontalCollision));
+                  }
+              }
+          }
+          EOF
+          mkdir -p src/main/resources
+          cat > src/main/resources/reversekb.mixins.json <<'EOF'
+          {
+            "required": true,
+            "package": "pl.rkb.mixin",
+            "compatibilityLevel": "JAVA_21",
+            "client": ["AttackMixin"],
+            "injectors": { "defaultRequire": 1 }
+          }
+          EOF
+          mkdir -p src/main/resources
+          cat > src/main/resources/fabric.mod.json <<'EOF'
+          {
+            "schemaVersion": 1,
+            "id": "reversekb",
+            "version": "1.0",
+            "name": "Reverse KB",
+            "environment": "client",
+            "entrypoints": { "client": ["pl.rkb.ReverseKb"] },
+            "mixins": ["reversekb.mixins.json"],
+            "depends": { "minecraft": "1.21.4", "fabricloader": ">=0.16.0", "fabric-api": "*" }
+          }
+          EOF
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12'
+      - run: gradle build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reversekb-jar
+          path: build/libs/*.jar
